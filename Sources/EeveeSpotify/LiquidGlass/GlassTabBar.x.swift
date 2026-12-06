@@ -127,6 +127,7 @@ enum GlassTabBar {
     private static var launchTabApplied = false
     private static var filmKey: UInt8 = 0
     private static var selectionKey: UInt8 = 0
+    private static var selectionTargetKey: UInt8 = 0
     private static var platterLogged = false
     private static let tintObserver = NotificationCenter.default.addObserver(
         forName: .eeveeAlbumColorChanged, object: nil, queue: .main
@@ -416,11 +417,15 @@ enum GlassTabBar {
                 indicator.alpha = 1
             }
         } else {
-            // Update geometry from the target slot; do not scale the glass view cumulatively.
-            let update = { setSelectionShape(indicator, pill: targetFrame) }
-            UIView.animate(withDuration: 0.30, delay: 0,
-                           usingSpringWithDamping: 0.78, initialSpringVelocity: 0.55,
-                           options: [.beginFromCurrentState, .allowUserInteraction], animations: update)
+            // Animate only when the selected slot changes. layoutSubviews can run repeatedly;
+            // comparing the requested pill frame prevents a new spring from starting on every pass.
+            let previous = objc_getAssociatedObject(indicator, &selectionTargetKey) as? NSValue
+            if previous?.cgRectValue != targetFrame {
+                let update = { setSelectionShape(indicator, pill: targetFrame) }
+                UIView.animate(withDuration: 0.30, delay: 0,
+                               usingSpringWithDamping: 0.78, initialSpringVelocity: 0.55,
+                               options: [.beginFromCurrentState, .allowUserInteraction], animations: update)
+            }
         }
     }
 
@@ -500,6 +505,9 @@ enum GlassTabBar {
     }
 
     private static func setSelectionShape(_ glass: UIView, pill: CGRect) {
+        objc_setAssociatedObject(
+            glass, &selectionTargetKey, NSValue(cgRect: pill), .OBJC_ASSOCIATION_RETAIN_NONATOMIC
+        )
         // Liquid (Gl)ass captures a larger lens, then clips the optical shape to this capsule.
         let captureWidth = pill.width / 0.75
         let captureHeight = pill.height / 0.48
