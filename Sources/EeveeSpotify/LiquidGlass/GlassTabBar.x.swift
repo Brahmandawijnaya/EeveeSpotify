@@ -128,8 +128,6 @@ enum GlassTabBar {
     private static var revealedWhileInactive = false
     private static var launchTabApplied = false
     private static var filmKey: UInt8 = 0
-    private static var selectionKey: UInt8 = 0
-    private static var selectionTargetKey: UInt8 = 0
     private static var platterLogged = false
     private static let tintObserver = NotificationCenter.default.addObserver(
         forName: .eeveeAlbumColorChanged, object: nil, queue: .main
@@ -404,170 +402,24 @@ enum GlassTabBar {
     }
 
     fileprivate static func layoutSelection(_ bar: GlassSystemTabBar) {
-        // iOS 26 supplies its native selection lens. On legacy systems, replace Liquid (Gl)ass's
-        // animated lens with an Eevee-managed LGLiveBackdropView using the TabBarSelection filter.
-        // This keeps LiquidAss refraction while bounding selection geometry against repeated-tap growth.
+        // Keep only the large Liquid (Gl)ass base platter. Do not add a second, smaller
+        // selected-item capsule; it creates a nested pill inside the main navigation surface.
         if #available(iOS 26.0, *) { return }
         hideLiquidAssSelectionLens(in: bar)
-        guard let items = bar.items, !items.isEmpty,
-              let selected = bar.selectedItem,
-              let selectedIndex = items.firstIndex(of: selected),
-              bar.bounds.width > 0, bar.bounds.height > 0 else { return }
-
-        let buttons = tabButtons(in: bar)
-        let itemFrame: CGRect
-        if buttons.count == items.count {
-            let button = buttons[selectedIndex]
-            itemFrame = button.convert(button.bounds, to: bar)
-        } else {
-            let width = bar.bounds.width / CGFloat(items.count)
-            itemFrame = CGRect(x: width * CGFloat(selectedIndex), y: 0,
-                               width: width, height: bar.bounds.height)
-        }
-
-        let capsuleWidth = min(92, max(54, itemFrame.width * 0.82))
-        let capsuleHeight = min(44, max(38, bar.bounds.height - 6))
-        let targetFrame = CGRect(x: itemFrame.midX - capsuleWidth / 2,
-                                 y: bar.bounds.midY - capsuleHeight / 2,
-                                 width: capsuleWidth, height: capsuleHeight)
-        guard let indicator = selectionPlatter(in: bar) else { return }
-        if indicator.superview !== bar {
-            let firstButtonIndex = buttons.first.flatMap { button in bar.subviews.firstIndex(of: button) }
-            let insertIndex = min(firstButtonIndex ?? 1, bar.subviews.count)
-            bar.insertSubview(indicator, at: insertIndex)
-            setSelectionShape(indicator, pill: targetFrame)
-            indicator.alpha = 0
-            UIView.animate(withDuration: 0.18, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
-                indicator.alpha = 1
-            }
-        } else {
-            // Animate only when the selected slot changes. layoutSubviews can run repeatedly;
-            // comparing the requested pill frame prevents a new spring from starting on every pass.
-            let previous = objc_getAssociatedObject(indicator, &selectionTargetKey) as? NSValue
-            if previous?.cgRectValue != targetFrame {
-                let update = { setSelectionShape(indicator, pill: targetFrame) }
-                UIView.animate(withDuration: 0.30, delay: 0,
-                               usingSpringWithDamping: 0.78, initialSpringVelocity: 0.55,
-                               options: [.beginFromCurrentState, .allowUserInteraction], animations: update)
-            }
-        }
     }
 
     private static func hideLiquidAssSelectionLens(in bar: GlassSystemTabBar) {
         guard let glassClass = NSClassFromString("LGLiveBackdropView") else { return }
         let base = liquidAssPlatter(in: bar)
-        let managedSelection = objc_getAssociatedObject(bar, &selectionKey) as? UIView
         var queue = bar.subviews
         while !queue.isEmpty {
             let view = queue.removeFirst()
             queue += view.subviews
             if let base, view === base || view.isDescendant(of: base) { continue }
-            if let managedSelection, view === managedSelection || view.isDescendant(of: managedSelection) { continue }
             if view.isKind(of: glassClass) {
                 view.isHidden = true
                 view.transform = .identity
             }
-        }
-    }
-
-    private static func tabButtons(in bar: GlassSystemTabBar) -> [UIView] {
-        var queue = bar.subviews
-        var result = [UIView]()
-        while !queue.isEmpty {
-            let view = queue.removeFirst()
-            if NSStringFromClass(type(of: view)).contains("TabBarButton") {
-                result.append(view)
-            } else {
-                queue += view.subviews
-            }
-        }
-        return result.sorted {
-            $0.convert($0.bounds, to: bar).minX < $1.convert($1.bounds, to: bar).minX
-        }
-    }
-
-    private static func selectionPlatter(in bar: GlassSystemTabBar) -> UIView? {
-        if let existing = objc_getAssociatedObject(bar, &selectionKey) as? UIView {
-            return existing
-        }
-        guard LiquidGlass.usesLiquidAssRenderer,
-              let glassClass = NSClassFromString("LGLiveBackdropView") else { return nil }
-
-        let initializerSelector = NSSelectorFromString("initWithFrame:groupName:filterType:")
-        guard let initializerMethod = class_getInstanceMethod(glassClass, initializerSelector),
-              let allocated = class_createInstance(glassClass, 0) else { return nil }
-
-        typealias Initializer = @convention(c) (AnyObject, Selector, CGRect, NSString?, NSString) -> Unmanaged<AnyObject>?
-        let initializer = unsafeBitCast(method_getImplementation(initializerMethod), to: Initializer.self)
-        guard let glass = initializer(
-            allocated as AnyObject,
-            initializerSelector,
-            .zero,
-            nil,
-            "dylv.liquidglass.tabbarselect" as NSString
-        )?.takeRetainedValue() as? UIView else { return nil }
-
-        glass.isUserInteractionEnabled = false
-        glass.isAccessibilityElement = false
-        glass.accessibilityElementsHidden = true
-        glass.backgroundColor = .clear
-        glass.clipsToBounds = false
-        glass.layer.masksToBounds = false
-        glass.layer.cornerCurve = .continuous
-
-        let noSpecularSelector = NSSelectorFromString("setLgSpecularEnabledOverride:")
-        if glass.responds(to: noSpecularSelector),
-           let method = class_getInstanceMethod(object_getClass(glass), noSpecularSelector) {
-            typealias Setter = @convention(c) (AnyObject, Selector, NSNumber) -> Void
-            unsafeBitCast(method_getImplementation(method), to: Setter.self)(
-                glass, noSpecularSelector, NSNumber(value: false)
-            )
-        }
-
-        objc_setAssociatedObject(bar, &selectionKey, glass, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-        return glass
-    }
-
-    private static func setSelectionShape(_ glass: UIView, pill: CGRect) {
-        objc_setAssociatedObject(
-            glass, &selectionTargetKey, NSValue(cgRect: pill), .OBJC_ASSOCIATION_RETAIN_NONATOMIC
-        )
-        // Liquid (Gl)ass captures a larger lens, then clips the optical shape to this capsule.
-        let captureWidth = pill.width / 0.75
-        let captureHeight = pill.height / 0.48
-        let captureFrame = CGRect(
-            x: pill.midX - captureWidth / 2,
-            y: pill.midY - captureHeight / 2,
-            width: captureWidth,
-            height: captureHeight
-        )
-        glass.frame = captureFrame
-
-        let shape = CGRect(
-            x: (captureWidth - pill.width) / 2,
-            y: (captureHeight - pill.height) / 2,
-            width: pill.width,
-            height: pill.height
-        )
-        let setRect = NSSelectorFromString("setLgShapeRect:")
-        if glass.responds(to: setRect),
-           let method = class_getInstanceMethod(object_getClass(glass), setRect) {
-            typealias Setter = @convention(c) (AnyObject, Selector, CGRect) -> Void
-            unsafeBitCast(method_getImplementation(method), to: Setter.self)(glass, setRect, shape)
-        }
-        let setRadius = NSSelectorFromString("setLgShapeCornerRadius:")
-        if glass.responds(to: setRadius),
-           let method = class_getInstanceMethod(object_getClass(glass), setRadius) {
-            typealias Setter = @convention(c) (AnyObject, Selector, CGFloat) -> Void
-            unsafeBitCast(method_getImplementation(method), to: Setter.self)(glass, setRadius, pill.height / 2)
-        }
-        glass.layer.cornerRadius = min(captureWidth, captureHeight) / 2
-
-        let applySelector = NSSelectorFromString("applyFilters")
-        if glass.responds(to: applySelector),
-           let method = class_getInstanceMethod(object_getClass(glass), applySelector) {
-            typealias Apply = @convention(c) (AnyObject, Selector) -> Void
-            unsafeBitCast(method_getImplementation(method), to: Apply.self)(glass, applySelector)
         }
     }
 
