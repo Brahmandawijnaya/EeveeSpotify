@@ -6,6 +6,22 @@ import UIKit
 enum LiquidGlass {
     static let launchOptions = UserDefaults.liquidGlassOptions
 
+    // iOS 15–25 use the injected Liquid (Gl)ass runtime. iOS 26+ must stay native.
+    static var liquidAssAvailable: Bool {
+        NSClassFromString("LGLiveBackdropView") != nil &&
+        NSClassFromString("LGButtonView") != nil
+    }
+
+    static var usesLiquidAssRenderer: Bool {
+        if #available(iOS 26.0, *) { return false }
+        return liquidAssAvailable
+    }
+
+    static var rendererAvailable: Bool {
+        if #available(iOS 26.0, *) { return true }
+        return liquidAssAvailable
+    }
+
     private static var activationObserver: NSObjectProtocol?
 
     fileprivate static func resyncOnActivation() {
@@ -103,25 +119,32 @@ func activateLiquidGlass() {
 
     guard options.enabled else { return }
 
-    // Prefer Liquid (Gl)ass's LGButtonView live backdrop and press physics when
-    // that runtime class is present; use a UIKit blur fallback when it is not.
+    let nativeRenderer: Bool
+    if #available(iOS 26.0, *) {
+        nativeRenderer = true
+    } else {
+        nativeRenderer = false
+    }
+
+    // Older iOS versions must not silently substitute a UIKit blur for Liquid (Gl)ass.
+    // The external tweak is the renderer on iOS 15–25; iOS 26+ uses system Liquid Glass.
+    if !nativeRenderer && !LiquidGlass.liquidAssAvailable {
+        eeveeLog("[EeveeSpotify][Glass] Skipped: Liquid (Gl)ass runtime not detected on pre-iOS-26")
+        return
+    }
+
     add("player controls", activate(PlayerChromeGlassGroup(), PlayerChromeHostHook.targetName))
 
-    // The Tab Bar hook uses UIKit APIs available on iOS 16. Before iOS 26 it
-    // draws a compatible blur-based material instead of relying on UIGlassEffect.
     var tabBar = false, nowPlaying = false
     if options.tabBar {
         tabBar = activate(GlassTabBarGroup(), GlassTabBarViewHook.targetName, GlassTabBarContainerHook.targetName)
         add("tab bar", tabBar)
     }
 
-    // All remaining Liquid Glass surfaces depend on iOS 26 system support.
-    guard #available(iOS 26.0, *) else {
-        if tabBar {
-            eeveeLog("[EeveeSpotify][Glass] Tab bar fallback active on pre-iOS-26 UIKit")
-        } else {
-            eeveeLog("[EeveeSpotify][Glass] Skipped: native surfaces need iOS 26")
-        }
+    // Spotify-specific surfaces below use Apple's native Liquid Glass API.
+    // They are intentionally not activated on pre-iOS-26 systems.
+    if !nativeRenderer {
+        eeveeLog("[EeveeSpotify][Glass] Liquid (Gl)ass runtime selected for legacy iOS")
         return
     }
 
