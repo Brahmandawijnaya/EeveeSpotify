@@ -238,6 +238,18 @@ enum GlassTabBar {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { sync(stock) }
         }
 
+        let rendererReady: Bool
+        if #available(iOS 26.0, *) {
+            rendererReady = true
+        } else {
+            rendererReady = liquidAssPlatter(in: bar) != nil
+        }
+        guard rendererReady else {
+            // Keep Spotify's stock bar visible until Liquid (Gl)ass has attached its live surface.
+            waitForTabs(stock)
+            return
+        }
+
         reveal(bar, over: stock, ready: !missing || retries >= 40)
         applyLaunchTab(tabs, title: title, label: labelOf)
         applyTint(bar)
