@@ -427,11 +427,13 @@ enum GlassTabBar {
     private static func hideLiquidAssSelectionLens(in bar: GlassSystemTabBar) {
         guard let glassClass = NSClassFromString("LGLiveBackdropView") else { return }
         let base = liquidAssPlatter(in: bar)
+        let managedSelection = objc_getAssociatedObject(bar, &selectionKey) as? UIView
         var queue = bar.subviews
         while !queue.isEmpty {
             let view = queue.removeFirst()
             queue += view.subviews
             if let base, view === base || view.isDescendant(of: base) { continue }
+            if let managedSelection, view === managedSelection || view.isDescendant(of: managedSelection) { continue }
             if view.isKind(of: glassClass) {
                 view.isHidden = true
                 view.transform = .identity
