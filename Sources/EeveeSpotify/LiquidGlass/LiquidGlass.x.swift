@@ -103,8 +103,8 @@ func activateLiquidGlass() {
 
     guard options.enabled else { return }
 
-    // Player header controls are styled on iOS 16+; iOS 26 uses UIGlassEffect,
-    // while older systems use the same lightweight UIKit blur-and-highlight fallback.
+    // Prefer Liquid (Gl)ass's LGButtonView live backdrop and press physics when
+    // that runtime class is present; use a UIKit blur fallback when it is not.
     add("player controls", activate(PlayerChromeGlassGroup(), PlayerChromeHostHook.targetName))
 
     // The Tab Bar hook uses UIKit APIs available on iOS 16. Before iOS 26 it
