@@ -123,6 +123,8 @@ enum GlassTabBar {
     private static var retries = 0
     private static var waitRetries = 0
     private static var waitScheduled = false
+    private static var rendererWaitRetries = 0
+    private static var rendererWaitScheduled = false
     private static var revealedWhileInactive = false
     private static var launchTabApplied = false
     private static var filmKey: UInt8 = 0
@@ -153,6 +155,8 @@ enum GlassTabBar {
         guard let stock else { return }
         waitRetries = 0
         waitScheduled = false
+        rendererWaitRetries = 0
+        rendererWaitScheduled = false
         if revealedWhileInactive,
            let bar = objc_getAssociatedObject(stock, &barKey) as? GlassSystemTabBar, !bar.isHidden {
             revealedWhileInactive = false
@@ -246,10 +250,12 @@ enum GlassTabBar {
             rendererReady = liquidAssPlatter(in: bar) != nil
         }
         guard rendererReady else {
-            // Keep Spotify's stock bar visible until Liquid (Gl)ass has attached its live surface.
-            waitForTabs(stock)
+            // Keep Spotify's stock bar visible until Liquid (Gl)ass attaches its live surface.
+            waitForRenderer(stock)
             return
         }
+        rendererWaitRetries = 0
+        rendererWaitScheduled = false
 
         reveal(bar, over: stock, ready: !missing || retries >= 40)
         applyLaunchTab(tabs, title: title, label: labelOf)
@@ -302,6 +308,24 @@ enum GlassTabBar {
         waitRetries += 1
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak stock] in
             waitScheduled = false
+            guard let stock else { return }
+            sync(stock)
+        }
+    }
+
+    private static func waitForRenderer(_ stock: UIView) {
+        guard !rendererWaitScheduled, rendererWaitRetries < 60,
+              let bar = objc_getAssociatedObject(stock, &barKey) as? GlassSystemTabBar,
+              bar.isHidden else {
+            if rendererWaitRetries >= 60 {
+                eeveeLog("[EeveeSpotify][Glass] Waiting for Liquid (Gl)ass TabBar surface timed out; stock bar remains visible")
+            }
+            return
+        }
+        rendererWaitScheduled = true
+        rendererWaitRetries += 1
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak stock] in
+            rendererWaitScheduled = false
             guard let stock else { return }
             sync(stock)
         }
