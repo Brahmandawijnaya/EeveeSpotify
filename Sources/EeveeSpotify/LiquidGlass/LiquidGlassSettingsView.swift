@@ -12,7 +12,7 @@ struct LiquidGlassSettingsView: View {
     private var footerText: String {
         if #available(iOS 26.0, *) { return "liquid_glass_footer".localized }
         if LiquidGlass.liquidAssAvailable {
-            return "Liquid (Gl)ass is detected. On iOS 15–25, Player header controls use LGButtonView. Enable the Tab Bar host in Liquid (Gl)ass settings to use its live Tab Bar surface. Restart Spotify after changing either tweak's settings."
+            return "Liquid (Gl)ass is detected. On iOS 15–25, Player header controls use its live backdrop renderer with EeveeSpotify's Bounce Effect. Enable the Tab Bar host in Liquid (Gl)ass settings to use its large live Tab Bar surface. Restart Spotify after changing either tweak's settings."
         }
         return "Liquid (Gl)ass is required on iOS 15–25. Install and enable the tweak in Sileo, then reopen Spotify. Enable its Tab Bar host for the live Tab Bar surface. Native system Liquid Glass is used on iOS 26 and later."
     }
