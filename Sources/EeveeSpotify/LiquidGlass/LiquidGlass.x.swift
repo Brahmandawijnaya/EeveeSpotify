@@ -8,8 +8,8 @@ enum LiquidGlass {
 
     // iOS 15–25 use the injected Liquid (Gl)ass runtime. iOS 26+ must stay native.
     static var liquidAssAvailable: Bool {
-        NSClassFromString("LGLiveBackdropView") != nil &&
-        NSClassFromString("LGButtonView") != nil
+        // LGLiveBackdropView is the renderer API used by Tab Bar and Player controls.
+        NSClassFromString("LGLiveBackdropView") != nil
     }
 
     static var usesLiquidAssRenderer: Bool {
