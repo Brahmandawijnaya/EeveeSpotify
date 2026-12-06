@@ -404,9 +404,9 @@ enum GlassTabBar {
     }
 
     fileprivate static func layoutSelection(_ bar: GlassSystemTabBar) {
-        // iOS 26 already supplies a native selection lens. On older systems, replace the
-        // third-party animated lens with one bounded capsule so repeated selections cannot
-        // accumulate scale changes in the external renderer.
+        // iOS 26 supplies its native selection lens. On legacy systems, replace Liquid (Gl)ass's
+        // animated lens with an Eevee-managed LGLiveBackdropView using the TabBarSelection filter.
+        // This keeps LiquidAss refraction while bounding selection geometry against repeated-tap growth.
         if #available(iOS 26.0, *) { return }
         hideLiquidAssSelectionLens(in: bar)
         guard let items = bar.items, !items.isEmpty,
