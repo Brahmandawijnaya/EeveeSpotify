@@ -53,17 +53,69 @@ final class GlassFallbackPlatter: UIView {
 
 // A real UITabBar over Spotify's hidden one: iOS 26 renders it as native Liquid Glass;
 // iOS 16–25 use the lightweight UIKit material above. Taps are replayed on Spotify's items.
-final class GlassSystemTabBar: UITabBar, UITabBarDelegate {
+final class GlassSystemTabBar: UITabBar, UITabBarDelegate, UIGestureRecognizerDelegate {
     weak var stock: UIView?
     var sources: [GlassTabSource] = []
+    private var dragSelectionIndex: Int?
+    private var dragSelectionInstalled = false
+
+    func installDragSelection() {
+        guard !dragSelectionInstalled else { return }
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(handleDragSelection(_:)))
+        pan.minimumNumberOfTouches = 1
+        pan.maximumNumberOfTouches = 1
+        pan.cancelsTouchesInView = true
+        pan.delaysTouchesBegan = false
+        pan.delaysTouchesEnded = false
+        pan.delegate = self
+        addGestureRecognizer(pan)
+        dragSelectionInstalled = true
+    }
+
+    @objc private func handleDragSelection(_ gesture: UIPanGestureRecognizer) {
+        switch gesture.state {
+        case .began, .changed, .ended:
+            let point = gesture.location(in: self)
+            guard bounds.contains(point), let items, !items.isEmpty, bounds.width > 0 else { return }
+            let raw = Int(point.x / bounds.width * CGFloat(items.count))
+            let index = min(max(raw, 0), items.count - 1)
+            if dragSelectionIndex != index {
+                dragSelectionIndex = index
+                let item = items[index]
+                if selectedItem !== item {
+                    selectedItem = item
+                    tabBar(self, didSelect: item)
+                    setNeedsLayout()
+                }
+            }
+            if gesture.state == .ended { dragSelectionIndex = nil }
+        case .cancelled, .failed:
+            dragSelectionIndex = nil
+        default:
+            break
+        }
+    }
+
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return true }
+        let velocity = pan.velocity(in: self)
+        return abs(velocity.x) > abs(velocity.y)
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        false
+    }
 
     override func layoutSubviews() {
         super.layoutSubviews()
         GlassTabBar.layoutFallback(self)
+        GlassTabBar.layoutSelection(self)
     }
 
     func tabBar(_ tabBar: UITabBar, didSelect item: UITabBarItem) {
         guard let index = items?.firstIndex(of: item), index < sources.count else { return }
+        setNeedsLayout()
         switch sources[index] {
         case .stock(let source):
             CustomTabs.deselect()
@@ -100,6 +152,7 @@ enum GlassTabBar {
     private static var launchTabApplied = false
     private static var filmKey: UInt8 = 0
     private static var fallbackKey: UInt8 = 0
+    private static var selectionKey: UInt8 = 0
     private static var platterLogged = false
     private static let tintObserver = NotificationCenter.default.addObserver(
         forName: .eeveeAlbumColorChanged, object: nil, queue: .main
@@ -361,6 +414,94 @@ enum GlassTabBar {
         }
     }
 
+    fileprivate static func layoutSelection(_ bar: GlassSystemTabBar) {
+        // iOS 26 already supplies a native selection lens. On older systems, replace the
+        // third-party animated lens with one bounded capsule so repeated selections cannot
+        // accumulate scale changes in the external renderer.
+        if #available(iOS 26.0, *) { return }
+        hideLiquidAssSelectionLens(in: bar)
+        guard let items = bar.items, !items.isEmpty,
+              let selected = bar.selectedItem,
+              let selectedIndex = items.firstIndex(of: selected),
+              bar.bounds.width > 0, bar.bounds.height > 0 else { return }
+
+        let buttons = tabButtons(in: bar)
+        let itemFrame: CGRect
+        if buttons.count == items.count {
+            let button = buttons[selectedIndex]
+            itemFrame = button.convert(button.bounds, to: bar)
+        } else {
+            let width = bar.bounds.width / CGFloat(items.count)
+            itemFrame = CGRect(x: width * CGFloat(selectedIndex), y: 0,
+                               width: width, height: bar.bounds.height)
+        }
+
+        let capsuleWidth = min(92, max(54, itemFrame.width * 0.82))
+        let capsuleHeight = min(44, max(38, bar.bounds.height - 6))
+        let targetFrame = CGRect(x: itemFrame.midX - capsuleWidth / 2,
+                                 y: bar.bounds.midY - capsuleHeight / 2,
+                                 width: capsuleWidth, height: capsuleHeight)
+        let indicator = selectionPlatter(in: bar)
+        if indicator.superview !== bar {
+            let firstButtonIndex = buttons.first.flatMap { button in bar.subviews.firstIndex(of: button) }
+            let insertIndex = min(firstButtonIndex ?? 1, bar.subviews.count)
+            bar.insertSubview(indicator, at: insertIndex)
+            indicator.frame = targetFrame
+            indicator.alpha = 0
+            UIView.animate(withDuration: 0.18, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+                indicator.alpha = 1
+            }
+        } else if indicator.frame != targetFrame {
+            UIView.animate(withDuration: 0.30, delay: 0,
+                           usingSpringWithDamping: 0.78, initialSpringVelocity: 0.55,
+                           options: [.beginFromCurrentState, .allowUserInteraction]) {
+                indicator.frame = targetFrame
+            }
+        }
+    }
+
+    private static func hideLiquidAssSelectionLens(in bar: GlassSystemTabBar) {
+        guard let glassClass = NSClassFromString("LGLiveBackdropView") else { return }
+        let base = liquidAssPlatter(in: bar)
+        var queue = bar.subviews
+        while !queue.isEmpty {
+            let view = queue.removeFirst()
+            queue += view.subviews
+            if let base, view === base || view.isDescendant(of: base) { continue }
+            if view.isKind(of: glassClass) {
+                view.isHidden = true
+                view.transform = .identity
+            }
+        }
+    }
+
+    private static func tabButtons(in bar: GlassSystemTabBar) -> [UIView] {
+        var queue = bar.subviews
+        var result = [UIView]()
+        while !queue.isEmpty {
+            let view = queue.removeFirst()
+            if NSStringFromClass(type(of: view)).contains("TabBarButton") {
+                result.append(view)
+            } else {
+                queue += view.subviews
+            }
+        }
+        return result.sorted {
+            $0.convert($0.bounds, to: bar).minX < $1.convert($1.bounds, to: bar).minX
+        }
+    }
+
+    private static func selectionPlatter(in bar: GlassSystemTabBar) -> GlassFallbackPlatter {
+        if let existing = objc_getAssociatedObject(bar, &selectionKey) as? GlassFallbackPlatter {
+            return existing
+        }
+        let indicator = GlassFallbackPlatter(frame: .zero)
+        indicator.isAccessibilityElement = false
+        indicator.accessibilityElementsHidden = true
+        objc_setAssociatedObject(bar, &selectionKey, indicator, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        return indicator
+    }
+
     private static func fallbackPlatter(in bar: UIView) -> GlassFallbackPlatter? {
         if let existing = objc_getAssociatedObject(bar, &fallbackKey) as? GlassFallbackPlatter {
             if existing.superview !== bar { bar.insertSubview(existing, at: 0) }
@@ -427,6 +568,7 @@ enum GlassTabBar {
         bar.tintColor = UIColor(red: 0.12, green: 0.84, blue: 0.38, alpha: 1)
         bar.delegate = bar
         bar.stock = stock
+        bar.installDragSelection()
         configureFallbackAppearance(bar)
         // The bar is a touch taller than Spotify's strip on iPad, so it must not be clipped away.
         stock.clipsToBounds = false
