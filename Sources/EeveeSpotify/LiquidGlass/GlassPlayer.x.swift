@@ -313,13 +313,11 @@ private final class PlayerChromePressAnimator: NSObject {
     private var transformKey: UInt8 = 0
 
     @objc func press(_ sender: UIControl) {
-        if let glassButton = PlayerChromeGlass.liquidAssButton(for: sender) {
-            PlayerChromeGlass.sendTouchDown(
+        if let glassButton = PlayerChromeGlass.liquidAssButton(for: sender),
+           PlayerChromeGlass.sendTouchDown(
                 to: glassButton,
                 point: CGPoint(x: sender.bounds.midX, y: sender.bounds.midY)
-            )
-            return
-        }
+           ) { return }
 
         let saved = objc_getAssociatedObject(sender, &transformKey) as? NSValue
         let original = saved?.cgAffineTransformValue ?? sender.transform
@@ -333,10 +331,8 @@ private final class PlayerChromePressAnimator: NSObject {
     }
 
     @objc func release(_ sender: UIControl) {
-        if let glassButton = PlayerChromeGlass.liquidAssButton(for: sender) {
-            PlayerChromeGlass.sendTouchEnd(to: glassButton)
-            return
-        }
+        if let glassButton = PlayerChromeGlass.liquidAssButton(for: sender),
+           PlayerChromeGlass.sendTouchEnd(to: glassButton) { return }
         guard let saved = objc_getAssociatedObject(sender, &transformKey) as? NSValue else { return }
         let original = saved.cgAffineTransformValue
         // Keep the baseline transform for the lifetime of the control. Rapid repeated taps
@@ -409,28 +405,28 @@ enum PlayerChromeGlass {
         (objc_getAssociatedObject(control, &stateKey) as? PlayerChromeControlState)?.liquidButton
     }
 
-    fileprivate static func sendTouchDown(to button: NSObject, point: CGPoint) {
+    fileprivate static func sendTouchDown(to button: NSObject, point: CGPoint) -> Bool {
         guard button.responds(to: liquidButtonTouchDown),
-              let method = class_getInstanceMethod(object_getClass(button), liquidButtonTouchDown) else { return }
+              let method = class_getInstanceMethod(object_getClass(button), liquidButtonTouchDown) else { return false }
         typealias TouchDown = @convention(c) (AnyObject, Selector, CGPoint) -> Void
         let call = unsafeBitCast(method_getImplementation(method), to: TouchDown.self)
         call(button, liquidButtonTouchDown, point)
+        return true
     }
 
-    fileprivate static func sendTouchEnd(to button: NSObject) {
+    fileprivate static func sendTouchEnd(to button: NSObject) -> Bool {
         guard button.responds(to: liquidButtonTouchEnd),
-              let method = class_getInstanceMethod(object_getClass(button), liquidButtonTouchEnd) else { return }
+              let method = class_getInstanceMethod(object_getClass(button), liquidButtonTouchEnd) else { return false }
         typealias TouchEnd = @convention(c) (AnyObject, Selector) -> Void
         let call = unsafeBitCast(method_getImplementation(method), to: TouchEnd.self)
         call(button, liquidButtonTouchEnd)
+        return true
     }
 
     private static func makeLiquidAssBackground(for control: UIControl) -> (button: NSObject, background: UIView)? {
         guard let buttonClass = NSClassFromString(liquidButtonClassName),
               class_getInstanceMethod(buttonClass, liquidButtonInitializer) != nil,
               class_getInstanceMethod(buttonClass, liquidButtonBackground) != nil,
-              class_getInstanceMethod(buttonClass, liquidButtonTouchDown) != nil,
-              class_getInstanceMethod(buttonClass, liquidButtonTouchEnd) != nil,
               let allocated = class_createInstance(buttonClass, 0) else { return nil }
 
         typealias Initializer = @convention(c) (AnyObject, Selector, CGRect, NSString, CGFloat) -> Unmanaged<AnyObject>?
