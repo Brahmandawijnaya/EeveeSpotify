@@ -326,12 +326,13 @@ private final class PlayerChromePressAnimator: NSObject {
     @objc func release(_ sender: UIControl) {
         guard let saved = objc_getAssociatedObject(sender, &transformKey) as? NSValue else { return }
         let original = saved.cgAffineTransformValue
+        // Keep the baseline transform for the lifetime of the control. Rapid repeated taps
+        // can overlap spring completions; clearing it in an earlier completion would let
+        // the next press capture a partially scaled transform and compound the bounce.
         UIView.animate(withDuration: 0.48, delay: 0,
                        usingSpringWithDamping: 0.48, initialSpringVelocity: 0.72,
                        options: [.beginFromCurrentState, .allowUserInteraction]) {
             sender.transform = original
-        } completion: { _ in
-            objc_setAssociatedObject(sender, &self.transformKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         }
     }
 }
@@ -386,7 +387,6 @@ enum PlayerChromeGlass {
     }
 
     private static func apply(to control: UIControl, bounce: Bool) {
-        guard let parent = control.superview else { return }
         let state: PlayerChromeControlState
         if let existing = objc_getAssociatedObject(control, &stateKey) as? PlayerChromeControlState {
             state = existing
@@ -396,20 +396,20 @@ enum PlayerChromeGlass {
         }
 
         let surface: PlayerChromeSurface
-        if let existing = state.surface, existing.superview === parent {
+        if let existing = state.surface, existing.superview === control {
             surface = existing
         } else {
             surface = PlayerChromeSurface()
             state.surface = surface
-            let index = parent.subviews.firstIndex(of: control) ?? parent.subviews.count
-            parent.insertSubview(surface, at: index)
+            control.insertSubview(surface, at: 0)
+            surface.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         }
 
-        let buttonFrame = control.convert(control.bounds, to: parent)
-        let glassFrame = buttonFrame.insetBy(dx: -4, dy: -4)
+        let glassFrame = control.bounds.insetBy(dx: -4, dy: -4)
         surface.frame = glassFrame
         surface.layer.cornerRadius = min(glassFrame.width, glassFrame.height) / 2
         surface.layer.shadowPath = UIBezierPath(ovalIn: surface.bounds).cgPath
+        control.sendSubviewToBack(surface)
 
         if bounce && !state.bounceInstalled {
             state.bounceInstalled = true
