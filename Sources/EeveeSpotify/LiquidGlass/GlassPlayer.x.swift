@@ -451,7 +451,6 @@ enum PlayerChromeGlass {
 
         // Reuse the actual Liquid (Gl)ass framework's live backdrop, tint, rim and glow,
         // but keep its own touch handling disconnected so Spotify retains button actions.
-        initialized.setValue(nil, forKey: "actionHandler")
         background.removeFromSuperview()
         background.frame = control.bounds
         background.autoresizingMask = [.flexibleWidth, .flexibleHeight]
