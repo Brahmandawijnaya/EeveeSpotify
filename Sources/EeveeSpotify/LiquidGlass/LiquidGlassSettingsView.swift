@@ -3,15 +3,15 @@ import SwiftUI
 struct LiquidGlassSettingsView: View {
     @State private var glass = UserDefaults.liquidGlassOptions
 
-    // iOS 16+ supports the UIKit tab-bar fallback; iOS 26+ also supports native glass surfaces.
+    // The settings and UIKit tab-bar fallback are available from iOS 15; native glass surfaces require iOS 26.
     static let supported: Bool = {
-        if #available(iOS 16.0, *) { return true }
+        if #available(iOS 15.0, *) { return true }
         return false
     }()
 
     private var footerText: String {
         if #available(iOS 26.0, *) { return "liquid_glass_footer".localized }
-        return "On iOS 16–25, the Tab Bar uses Liquid (Gl)ass when installed and enabled; otherwise it uses a UIKit blur fallback. Native system Liquid Glass surfaces require iOS 26 or later. Restart to apply."
+        return "On iOS 15–25, the Tab Bar uses a compatible UIKit blur fallback when a Liquid (Gl)ass renderer is unavailable. Native system Liquid Glass surfaces require iOS 26 or later. Restart to apply."
     }
 
     private var surfacesDefault: Bool {
