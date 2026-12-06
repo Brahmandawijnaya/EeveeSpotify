@@ -54,6 +54,13 @@ jobs:
       - name: Install Metal Toolchain
         run: xcodebuild -downloadComponent metalToolchain
 
+      - name: Configure iOS SDK
+        run: |
+          SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
+          test -d "$SDK_PATH"
+          echo "IOS_SDK=$SDK_PATH" >> "$GITHUB_ENV"
+          echo "Using iOS SDK: $SDK_PATH"
+
       - name: Checkout ${{ matrix.label }} Theos
         uses: actions/checkout@v4
         with:
