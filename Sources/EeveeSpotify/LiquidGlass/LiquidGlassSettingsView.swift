@@ -11,7 +11,10 @@ struct LiquidGlassSettingsView: View {
 
     private var footerText: String {
         if #available(iOS 26.0, *) { return "liquid_glass_footer".localized }
-        return "On iOS 15–25, the Tab Bar uses a compatible UIKit blur fallback when a Liquid (Gl)ass renderer is unavailable. Native system Liquid Glass surfaces require iOS 26 or later. Restart to apply."
+        if LiquidGlass.liquidAssAvailable {
+            return "Liquid (Gl)ass is detected. On iOS 15–25, the Tab Bar and Player header controls use its renderer. Restart Spotify after changing either tweak's settings."
+        }
+        return "Liquid (Gl)ass is required on iOS 15–25. Install and enable the tweak in Sileo, then reopen Spotify. Native system Liquid Glass is used on iOS 26 and later."
     }
 
     private var surfacesDefault: Bool {
@@ -22,7 +25,7 @@ struct LiquidGlassSettingsView: View {
         List {
             Section(footer: Text(Self.supported ? footerText : "liquid_glass_unsupported".localized)) {
                 SettingsToggle(title: "liquid_glass".localized, icon: "drop.fill", color: Color(hex: "#30B0C7"), isOn: $glass.enabled)
-                    .disabled(!Self.supported)
+                    .disabled(!Self.supported || !LiquidGlass.rendererAvailable)
             }
 
             if glass.enabled && Self.supported {
@@ -36,28 +39,55 @@ struct LiquidGlassSettingsView: View {
                         SettingsToggle(title: "glass_playlist".localized, icon: "music.note.list", color: .pink, isOn: optIn(\.playlist))
                         SettingsToggle(title: "glass_lyrics_view".localized, icon: "quote.bubble.fill", color: Color(hex: "#30B0C7"), isOn: optIn(\.lyricsView))
                     }
-                } else {
-                    Section(header: Text("glass_surfaces".localized)) {
-                        SettingsToggle(title: "glass_tab_bar".localized, icon: "dock.rectangle", color: .blue, isOn: $glass.tabBar)
-                    }
-                }
 
-                if glass.tabBar {
-                    Section {
-                        SettingsLink(title: "tab_bar".localized, subtitle: "tab_bar_subtitle".localized, icon: "dock.rectangle", color: .blue) {
-                            TabBarSettingsView()
+                    if glass.tabBar {
+                        Section {
+                            SettingsLink(title: "tab_bar".localized, subtitle: "tab_bar_subtitle".localized, icon: "dock.rectangle", color: .blue) {
+                                TabBarSettingsView()
+                            }
                         }
                     }
-                }
 
-                SettingsResetSection(visible: !surfacesDefault) {
-                    glass.spotifyGlass = true
-                    glass.tabBar = true
-                    glass.nowPlayingBar = true
-                    glass.search = nil
-                    glass.home = nil
-                    glass.playlist = nil
-                    glass.lyricsView = nil
+                    SettingsResetSection(visible: !surfacesDefault) {
+                        glass.spotifyGlass = true
+                        glass.tabBar = true
+                        glass.nowPlayingBar = true
+                        glass.search = nil
+                        glass.home = nil
+                        glass.playlist = nil
+                        glass.lyricsView = nil
+                    }
+                } else if LiquidGlass.liquidAssAvailable {
+                    Section(header: Text("glass_surfaces".localized), footer: Text(footerText)) {
+                        SettingsToggle(title: "glass_tab_bar".localized, icon: "dock.rectangle", color: .blue, isOn: $glass.tabBar)
+                        Text("Player header buttons use Liquid (Gl)ass LGButtonView automatically.")
+                            .font(.footnote)
+                            .foregroundColor(.secondary)
+                    }
+
+                    if glass.tabBar {
+                        Section {
+                            SettingsLink(title: "tab_bar".localized, subtitle: "tab_bar_subtitle".localized, icon: "dock.rectangle", color: .blue) {
+                                TabBarSettingsView()
+                            }
+                        }
+                    }
+
+                    SettingsResetSection(visible: !surfacesDefault) {
+                        glass.spotifyGlass = true
+                        glass.tabBar = true
+                        glass.nowPlayingBar = true
+                        glass.search = nil
+                        glass.home = nil
+                        glass.playlist = nil
+                        glass.lyricsView = nil
+                    }
+                } else {
+                    Section(footer: Text(footerText)) {
+                        Text("Liquid Glass is unavailable because the Liquid (Gl)ass runtime was not detected in Spotify.")
+                            .font(.footnote)
+                            .foregroundColor(.secondary)
+                    }
                 }
             }
 
