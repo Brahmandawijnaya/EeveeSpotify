@@ -57,6 +57,7 @@ final class GlassSystemTabBar: UITabBar, UITabBarDelegate, UIGestureRecognizerDe
     weak var stock: UIView?
     var sources: [GlassTabSource] = []
     private var dragSelectionIndex: Int?
+    private var dragStartIndex: Int?
     private var dragSelectionInstalled = false
 
     func installDragSelection() {
@@ -74,25 +75,45 @@ final class GlassSystemTabBar: UITabBar, UITabBarDelegate, UIGestureRecognizerDe
 
     @objc private func handleDragSelection(_ gesture: UIPanGestureRecognizer) {
         switch gesture.state {
-        case .began, .changed, .ended:
-            let point = gesture.location(in: self)
-            guard bounds.contains(point), let items, !items.isEmpty, bounds.width > 0 else { return }
-            let raw = Int(point.x / bounds.width * CGFloat(items.count))
-            let index = min(max(raw, 0), items.count - 1)
-            if dragSelectionIndex != index {
-                dragSelectionIndex = index
+        case .began:
+            guard let items, !items.isEmpty else { return }
+            dragStartIndex = selectedItem.flatMap { items.firstIndex(of: $0) } ?? 0
+            updateDragSelection(at: gesture.location(in: self))
+        case .changed:
+            updateDragSelection(at: gesture.location(in: self))
+        case .ended:
+            updateDragSelection(at: gesture.location(in: self))
+            if let index = dragSelectionIndex, let items, index < items.count,
+               index != dragStartIndex {
                 let item = items[index]
-                if selectedItem !== item {
-                    selectedItem = item
-                    tabBar(self, didSelect: item)
-                    setNeedsLayout()
-                }
+                selectedItem = item
+                tabBar(self, didSelect: item)
             }
-            if gesture.state == .ended { dragSelectionIndex = nil }
-        case .cancelled, .failed:
             dragSelectionIndex = nil
+            dragStartIndex = nil
+        case .cancelled, .failed:
+            if let start = dragStartIndex, let items, start < items.count {
+                selectedItem = items[start]
+                setNeedsLayout()
+            }
+            dragSelectionIndex = nil
+            dragStartIndex = nil
         default:
             break
+        }
+    }
+
+    private func updateDragSelection(at point: CGPoint) {
+        guard bounds.contains(point), let items, !items.isEmpty, bounds.width > 0 else { return }
+        let raw = Int(point.x / bounds.width * CGFloat(items.count))
+        let index = min(max(raw, 0), items.count - 1)
+        guard dragSelectionIndex != index else { return }
+        dragSelectionIndex = index
+        let item = items[index]
+        if selectedItem !== item {
+            // Move the highlight while dragging, but defer navigation until touch-up.
+            selectedItem = item
+            setNeedsLayout()
         }
     }
 
