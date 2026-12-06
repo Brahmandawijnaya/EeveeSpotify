@@ -5,54 +5,8 @@ import UIKit
 
 struct GlassTabBarGroup: HookGroup {}
 
-// UIKit blur-based material used only before iOS 26. The native iOS 26 UITabBar
-// platter remains untouched, while older systems get the same floating silhouette.
-final class GlassFallbackPlatter: UIView {
-    fileprivate let blurView = UIVisualEffectView(effect: UIBlurEffect(style: .systemThinMaterialDark))
-    private let highlight = CAGradientLayer()
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        isUserInteractionEnabled = false
-        backgroundColor = .clear
-
-        layer.shadowColor = UIColor.black.cgColor
-        layer.shadowOpacity = 0.32
-        layer.shadowRadius = 13
-        layer.shadowOffset = CGSize(width: 0, height: 6)
-
-        blurView.isUserInteractionEnabled = false
-        blurView.clipsToBounds = true
-        blurView.backgroundColor = UIColor(white: 0.08, alpha: 0.18)
-        blurView.layer.borderWidth = 0.75
-        blurView.layer.borderColor = UIColor.white.withAlphaComponent(0.22).cgColor
-        addSubview(blurView)
-
-        highlight.colors = [
-            UIColor.white.withAlphaComponent(0.20).cgColor,
-            UIColor.white.withAlphaComponent(0.055).cgColor,
-            UIColor.clear.cgColor
-        ]
-        highlight.locations = [0, 0.48, 1]
-        highlight.startPoint = CGPoint(x: 0.5, y: 0)
-        highlight.endPoint = CGPoint(x: 0.5, y: 1)
-        blurView.contentView.layer.insertSublayer(highlight, at: 0)
-    }
-
-    required init?(coder: NSCoder) { nil }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        blurView.frame = bounds
-        blurView.layer.cornerRadius = bounds.height / 2
-        blurView.layer.cornerCurve = .continuous
-        layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: bounds.height / 2).cgPath
-        highlight.frame = blurView.contentView.bounds
-    }
-}
-
-// A real UITabBar over Spotify's hidden one: iOS 26 renders it as native Liquid Glass;
-// iOS 16–25 use the lightweight UIKit material above. Taps are replayed on Spotify's items.
+// A replacement UITabBar over Spotify's hidden one. iOS 15–25 use Liquid (Gl)ass
+// surfaces; iOS 26+ uses the native system Liquid Glass platter.
 final class GlassSystemTabBar: UITabBar, UITabBarDelegate, UIGestureRecognizerDelegate {
     weak var stock: UIView?
     var sources: [GlassTabSource] = []
@@ -172,7 +126,6 @@ enum GlassTabBar {
     private static var revealedWhileInactive = false
     private static var launchTabApplied = false
     private static var filmKey: UInt8 = 0
-    private static var fallbackKey: UInt8 = 0
     private static var selectionKey: UInt8 = 0
     private static var platterLogged = false
     private static let tintObserver = NotificationCenter.default.addObserver(
@@ -351,9 +304,7 @@ enum GlassTabBar {
             return
         }
         let host: UIView
-        if let fallback = platter as? GlassFallbackPlatter {
-            host = fallback.blurView.contentView
-        } else if let effect = platter as? UIVisualEffectView {
+        if let effect = platter as? UIVisualEffectView {
             host = effect.contentView
         } else {
             host = platter
@@ -376,13 +327,10 @@ enum GlassTabBar {
     }
 
     private static func platter(in bar: UIView) -> UIView? {
-        // Liquid (Gl)ass hooks UIKit's UITabBar directly. Prefer its own live
-        // renderer over our fallback so the two glass materials never stack.
         if let liquidAss = liquidAssPlatter(in: bar) {
             platterView = liquidAss
             return liquidAss
         }
-        if let platterView, platterView.isDescendant(of: bar), platterView.bounds.width > 100 { return platterView }
         if #available(iOS 26.0, *) {
             platterView = bar.eeveeFirst(UIView.self) {
                 $0 !== bar && NSStringFromClass(type(of: $0)).hasSuffix("PlatterView") && $0.bounds.width > 100
@@ -390,14 +338,14 @@ enum GlassTabBar {
             return platterView
         }
         platterView = nil
-        return fallbackPlatter(in: bar)
+        return nil
     }
 
-    // Liquid (Gl)ass 0.1.2 installs an LGLiveBackdropView for the UITabBar
-    // surface and a separate, smaller LGLiveBackdropView for the selection lens.
-    // Match only the wide, shallow base surface, not the animated selection lens.
+    // Liquid (Gl)ass injects its live backdrop into UITabBar on iOS 15–25.
+    // Match only the wide base surface; its separate animated selection lens is managed below.
     private static func liquidAssPlatter(in bar: UIView) -> UIView? {
-        guard let glassClass = NSClassFromString("LGLiveBackdropView") else { return nil }
+        guard LiquidGlass.usesLiquidAssRenderer,
+              let glassClass = NSClassFromString("LGLiveBackdropView") else { return nil }
         return bar.subviews.first { view in
             view !== bar && view.isKind(of: glassClass) &&
                 view.bounds.width > 180 && view.bounds.height <= 90 &&
@@ -405,32 +353,15 @@ enum GlassTabBar {
         }
     }
 
-    // On iOS 16–25, prefer Liquid (Gl)ass's own TabBar renderer when it has
-    // injected one. Keep our UIKit material as a compatibility fallback when
-    // Liquid (Gl)ass is missing, disabled for Spotify, or not loaded in-process.
-    // iOS 26+ continues to use the system-provided native platter.
+    // On legacy iOS, never substitute a local blur for Liquid (Gl)ass.
     fileprivate static func layoutFallback(_ bar: GlassSystemTabBar) {
         guard #available(iOS 26.0, *) else {
-            if let liquidAss = liquidAssPlatter(in: bar) {
-                platterView = liquidAss
-                if let fallback = objc_getAssociatedObject(bar, &fallbackKey) as? GlassFallbackPlatter {
-                    fallback.removeFromSuperview()
-                    objc_setAssociatedObject(bar, &fallbackKey, nil, .OBJC_ASSOCIATION_ASSIGN)
-                }
-                if let film = objc_getAssociatedObject(bar, &filmKey) as? UIView {
-                    film.removeFromSuperview()
-                    objc_setAssociatedObject(bar, &filmKey, nil, .OBJC_ASSOCIATION_ASSIGN)
-                }
-                return
+            guard LiquidGlass.usesLiquidAssRenderer else { return }
+            platterView = liquidAssPlatter(in: bar)
+            if let film = objc_getAssociatedObject(bar, &filmKey) as? UIView {
+                film.removeFromSuperview()
+                objc_setAssociatedObject(bar, &filmKey, nil, .OBJC_ASSOCIATION_ASSIGN)
             }
-            platterView = nil
-            guard let platter = fallbackPlatter(in: bar) else { return }
-            let bounds = bar.bounds
-            let safeBottom = min(max(bar.safeAreaInsets.bottom, bar.stock?.safeAreaInsets.bottom ?? 0), max(0, bounds.height - 49))
-            let contentHeight = max(49, bounds.height - safeBottom)
-            let height = min(58, contentHeight)
-            platter.frame = CGRect(x: 11, y: 0, width: max(0, bounds.width - 22), height: height)
-            if bar.subviews.first !== platter { bar.sendSubviewToBack(platter) }
             return
         }
     }
@@ -462,22 +393,22 @@ enum GlassTabBar {
         let targetFrame = CGRect(x: itemFrame.midX - capsuleWidth / 2,
                                  y: bar.bounds.midY - capsuleHeight / 2,
                                  width: capsuleWidth, height: capsuleHeight)
-        let indicator = selectionPlatter(in: bar)
+        guard let indicator = selectionPlatter(in: bar) else { return }
         if indicator.superview !== bar {
             let firstButtonIndex = buttons.first.flatMap { button in bar.subviews.firstIndex(of: button) }
             let insertIndex = min(firstButtonIndex ?? 1, bar.subviews.count)
             bar.insertSubview(indicator, at: insertIndex)
-            indicator.frame = targetFrame
+            setSelectionShape(indicator, pill: targetFrame)
             indicator.alpha = 0
             UIView.animate(withDuration: 0.18, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
                 indicator.alpha = 1
             }
-        } else if indicator.frame != targetFrame {
+        } else {
+            // Update geometry from the target slot; do not scale the glass view cumulatively.
+            let update = { setSelectionShape(indicator, pill: targetFrame) }
             UIView.animate(withDuration: 0.30, delay: 0,
                            usingSpringWithDamping: 0.78, initialSpringVelocity: 0.55,
-                           options: [.beginFromCurrentState, .allowUserInteraction]) {
-                indicator.frame = targetFrame
-            }
+                           options: [.beginFromCurrentState, .allowUserInteraction], animations: update)
         }
     }
 
@@ -512,29 +443,86 @@ enum GlassTabBar {
         }
     }
 
-    private static func selectionPlatter(in bar: GlassSystemTabBar) -> GlassFallbackPlatter {
-        if let existing = objc_getAssociatedObject(bar, &selectionKey) as? GlassFallbackPlatter {
+    private static func selectionPlatter(in bar: GlassSystemTabBar) -> UIView? {
+        if let existing = objc_getAssociatedObject(bar, &selectionKey) as? UIView {
             return existing
         }
-        let indicator = GlassFallbackPlatter(frame: .zero)
-        indicator.isAccessibilityElement = false
-        indicator.accessibilityElementsHidden = true
-        objc_setAssociatedObject(bar, &selectionKey, indicator, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-        return indicator
+        guard LiquidGlass.usesLiquidAssRenderer,
+              let glassClass = NSClassFromString("LGLiveBackdropView") else { return nil }
+
+        let initializerSelector = NSSelectorFromString("initWithFrame:groupName:filterType:")
+        guard let initializerMethod = class_getInstanceMethod(glassClass, initializerSelector),
+              let allocated = class_createInstance(glassClass, 0) else { return nil }
+
+        typealias Initializer = @convention(c) (AnyObject, Selector, CGRect, NSString?, NSString) -> Unmanaged<AnyObject>?
+        let initializer = unsafeBitCast(method_getImplementation(initializerMethod), to: Initializer.self)
+        guard let glass = initializer(
+            allocated as AnyObject,
+            initializerSelector,
+            .zero,
+            nil,
+            "dylv.liquidglass.tabbarselect" as NSString
+        )?.takeRetainedValue() as? UIView else { return nil }
+
+        glass.isUserInteractionEnabled = false
+        glass.isAccessibilityElement = false
+        glass.accessibilityElementsHidden = true
+        glass.backgroundColor = .clear
+        glass.clipsToBounds = false
+        glass.layer.masksToBounds = false
+        glass.layer.cornerCurve = .continuous
+
+        let noSpecularSelector = NSSelectorFromString("setLgSpecularEnabledOverride:")
+        if glass.responds(to: noSpecularSelector),
+           let method = class_getInstanceMethod(object_getClass(glass), noSpecularSelector) {
+            typealias Setter = @convention(c) (AnyObject, Selector, NSNumber) -> Void
+            unsafeBitCast(method_getImplementation(method), to: Setter.self)(
+                glass, noSpecularSelector, NSNumber(value: false)
+            )
+        }
+
+        objc_setAssociatedObject(bar, &selectionKey, glass, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        return glass
     }
 
-    private static func fallbackPlatter(in bar: UIView) -> GlassFallbackPlatter? {
-        if let existing = objc_getAssociatedObject(bar, &fallbackKey) as? GlassFallbackPlatter {
-            if existing.superview !== bar { bar.insertSubview(existing, at: 0) }
-            return existing
+    private static func setSelectionShape(_ glass: UIView, pill: CGRect) {
+        // Liquid (Gl)ass captures a larger lens, then clips the optical shape to this capsule.
+        let captureWidth = pill.width / 0.75
+        let captureHeight = pill.height / 0.48
+        let captureFrame = CGRect(
+            x: pill.midX - captureWidth / 2,
+            y: pill.midY - captureHeight / 2,
+            width: captureWidth,
+            height: captureHeight
+        )
+        glass.frame = captureFrame
+
+        let shape = CGRect(
+            x: (captureWidth - pill.width) / 2,
+            y: (captureHeight - pill.height) / 2,
+            width: pill.width,
+            height: pill.height
+        )
+        let setRect = NSSelectorFromString("setLgShapeRect:")
+        if glass.responds(to: setRect),
+           let method = class_getInstanceMethod(object_getClass(glass), setRect) {
+            typealias Setter = @convention(c) (AnyObject, Selector, CGRect) -> Void
+            unsafeBitCast(method_getImplementation(method), to: Setter.self)(glass, setRect, shape)
         }
-        guard let tabBar = bar as? GlassSystemTabBar else { return nil }
-        let platter = GlassFallbackPlatter(frame: .zero)
-        objc_setAssociatedObject(bar, &fallbackKey, platter, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-        bar.insertSubview(platter, at: 0)
-        // Its first layout pass follows the bar's initial frame assignment.
-        if tabBar.bounds.width > 0 { layoutFallback(tabBar) }
-        return platter
+        let setRadius = NSSelectorFromString("setLgShapeCornerRadius:")
+        if glass.responds(to: setRadius),
+           let method = class_getInstanceMethod(object_getClass(glass), setRadius) {
+            typealias Setter = @convention(c) (AnyObject, Selector, CGFloat) -> Void
+            unsafeBitCast(method_getImplementation(method), to: Setter.self)(glass, setRadius, pill.height / 2)
+        }
+        glass.layer.cornerRadius = min(captureWidth, captureHeight) / 2
+
+        let applySelector = NSSelectorFromString("applyFilters")
+        if glass.responds(to: applySelector),
+           let method = class_getInstanceMethod(object_getClass(glass), applySelector) {
+            typealias Apply = @convention(c) (AnyObject, Selector) -> Void
+            unsafeBitCast(method_getImplementation(method), to: Apply.self)(glass, applySelector)
+        }
     }
 
     private static func rememberTitles(_ titles: [String], of count: Int) {
@@ -835,7 +823,7 @@ func activateGlassCustomTabs() {
     guard !CustomTabs.available else { return }
     let glass = LiquidGlass.launchOptions
     let count = UserDefaults.tabBarOptions.customTabs.count
-    guard glass.enabled, glass.tabBar, count > 0 else { return }
+    guard glass.enabled, glass.tabBar, count > 0, LiquidGlass.rendererAvailable else { return }
     let start = CFAbsoluteTimeGetCurrent()
     let found = NSClassFromString(LinkDispatcherHook.targetName) != nil
     if found {
