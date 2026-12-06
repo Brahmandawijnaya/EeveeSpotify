@@ -313,13 +313,6 @@ private final class PlayerChromePressAnimator: NSObject {
     private var transformKey: UInt8 = 0
 
     @objc func press(_ sender: UIControl) {
-        if LiquidGlass.usesLiquidAssRenderer,
-           let glassButton = PlayerChromeGlass.liquidAssButton(for: sender),
-           PlayerChromeGlass.sendTouchDown(
-                to: glassButton,
-                point: CGPoint(x: sender.bounds.midX, y: sender.bounds.midY)
-           ) { return }
-
         let saved = objc_getAssociatedObject(sender, &transformKey) as? NSValue
         let original = saved?.cgAffineTransformValue ?? sender.transform
         objc_setAssociatedObject(sender, &transformKey,
@@ -332,14 +325,9 @@ private final class PlayerChromePressAnimator: NSObject {
     }
 
     @objc func release(_ sender: UIControl) {
-        if LiquidGlass.usesLiquidAssRenderer,
-           let glassButton = PlayerChromeGlass.liquidAssButton(for: sender),
-           PlayerChromeGlass.sendTouchEnd(to: glassButton) { return }
         guard let saved = objc_getAssociatedObject(sender, &transformKey) as? NSValue else { return }
         let original = saved.cgAffineTransformValue
-        // Keep the baseline transform for the lifetime of the control. Rapid repeated taps
-        // can overlap spring completions; clearing it in an earlier completion would let
-        // the next press capture a partially scaled transform and compound the bounce.
+        // Keep the baseline transform so rapid taps never compound partial scale values.
         UIView.animate(withDuration: 0.48, delay: 0,
                        usingSpringWithDamping: 0.48, initialSpringVelocity: 0.72,
                        options: [.beginFromCurrentState, .allowUserInteraction]) {
@@ -350,18 +338,14 @@ private final class PlayerChromePressAnimator: NSObject {
 
 private final class PlayerChromeControlState {
     weak var surface: PlayerChromeSurface?
-    var liquidButton: NSObject?
+    weak var liquidAssGlass: UIView?
     var bounceInstalled = false
 }
 
 enum PlayerChromeGlass {
     private static var stateKey: UInt8 = 0
     private static let animator = PlayerChromePressAnimator()
-    private static let liquidButtonClassName = "LGButtonView"
-    private static let liquidButtonInitializer = NSSelectorFromString("initWithFrame:symbolName:blurRadius:")
-    private static let liquidButtonBackground = NSSelectorFromString("backgroundContainer")
-    private static let liquidButtonTouchDown = NSSelectorFromString("handleTouchDownAtPoint:")
-    private static let liquidButtonTouchEnd = NSSelectorFromString("handleTouchEnded")
+
 
     static func style(_ host: UIView) {
         guard host.window != nil, host.bounds.width > 120, host.bounds.height > 300 else { return }
@@ -403,58 +387,34 @@ enum PlayerChromeGlass {
         return result
     }
 
-    fileprivate static func liquidAssButton(for control: UIControl) -> NSObject? {
-        (objc_getAssociatedObject(control, &stateKey) as? PlayerChromeControlState)?.liquidButton
-    }
-
-    fileprivate static func sendTouchDown(to button: NSObject, point: CGPoint) -> Bool {
-        guard button.responds(to: liquidButtonTouchDown),
-              let method = class_getInstanceMethod(object_getClass(button), liquidButtonTouchDown) else { return false }
-        typealias TouchDown = @convention(c) (AnyObject, Selector, CGPoint) -> Void
-        let call = unsafeBitCast(method_getImplementation(method), to: TouchDown.self)
-        call(button, liquidButtonTouchDown, point)
-        return true
-    }
-
-    fileprivate static func sendTouchEnd(to button: NSObject) -> Bool {
-        guard button.responds(to: liquidButtonTouchEnd),
-              let method = class_getInstanceMethod(object_getClass(button), liquidButtonTouchEnd) else { return false }
-        typealias TouchEnd = @convention(c) (AnyObject, Selector) -> Void
-        let call = unsafeBitCast(method_getImplementation(method), to: TouchEnd.self)
-        call(button, liquidButtonTouchEnd)
-        return true
-    }
-
-    private static func makeLiquidAssBackground(for control: UIControl) -> (button: NSObject, background: UIView)? {
+    private static func makeLiquidAssBackground(for control: UIControl) -> UIView? {
         guard LiquidGlass.usesLiquidAssRenderer,
-              let buttonClass = NSClassFromString(liquidButtonClassName),
-              class_getInstanceMethod(buttonClass, liquidButtonInitializer) != nil,
-              class_getInstanceMethod(buttonClass, liquidButtonBackground) != nil,
-              let allocated = class_createInstance(buttonClass, 0) else { return nil }
+              let glassClass = NSClassFromString("LGLiveBackdropView") else { return nil }
 
-        typealias Initializer = @convention(c) (AnyObject, Selector, CGRect, NSString, CGFloat) -> Unmanaged<AnyObject>?
-        let initializer = unsafeBitCast(
-            method_getImplementation(class_getInstanceMethod(buttonClass, liquidButtonInitializer)!),
-            to: Initializer.self
-        )
-        guard let initialized = initializer(
+        // Use Liquid (Gl)ass's declared LGLiveBackdropView initializer. Do not construct
+        // LGButtonView through private selectors/KVC: that path can terminate Spotify.
+        let initializerSelector = NSSelectorFromString("initWithFrame:groupName:filterType:")
+        guard let initializerMethod = class_getInstanceMethod(glassClass, initializerSelector),
+              let allocated = class_createInstance(glassClass, 0) else { return nil }
+
+        typealias Initializer = @convention(c) (AnyObject, Selector, CGRect, NSString?, NSString) -> Unmanaged<AnyObject>?
+        let initializer = unsafeBitCast(method_getImplementation(initializerMethod), to: Initializer.self)
+        guard let glass = initializer(
             allocated as AnyObject,
-            liquidButtonInitializer,
+            initializerSelector,
             control.bounds,
-            "" as NSString,
-            3.0
-        )?.takeRetainedValue() as? NSObject,
-              let background = initialized.value(forKey: "backgroundContainer") as? UIView else {
-            return nil
-        }
+            nil,
+            "dylv.liquidglass.quickaction" as NSString
+        )?.takeRetainedValue() as? UIView else { return nil }
 
-        // Reuse the actual Liquid (Gl)ass framework's live backdrop, tint, rim and glow,
-        // but keep its own touch handling disconnected so Spotify retains button actions.
-        background.removeFromSuperview()
-        background.frame = control.bounds
-        background.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        background.isUserInteractionEnabled = false
-        return (initialized, background)
+        glass.frame = control.bounds
+        glass.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        glass.isUserInteractionEnabled = false
+        glass.backgroundColor = .clear
+        glass.layer.cornerRadius = min(control.bounds.width, control.bounds.height) / 2
+        glass.layer.cornerCurve = .continuous
+        glass.layer.masksToBounds = false
+        return glass
     }
 
     private static func apply(to control: UIControl, bounce: Bool) {
@@ -466,14 +426,13 @@ enum PlayerChromeGlass {
             objc_setAssociatedObject(control, &stateKey, state, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         }
 
-        if let liquidButton = state.liquidButton,
-           let background = liquidButton.value(forKey: "backgroundContainer") as? UIView {
+        if let background = state.liquidAssGlass {
             background.frame = control.bounds
             background.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             if background.superview !== control { control.insertSubview(background, at: 0) }
-        } else if let created = makeLiquidAssBackground(for: control) {
-            state.liquidButton = created.button
-            control.insertSubview(created.background, at: 0)
+        } else if let background = makeLiquidAssBackground(for: control) {
+            state.liquidAssGlass = background
+            control.insertSubview(background, at: 0)
         } else if #available(iOS 26.0, *) {
             let surface: PlayerChromeSurface
             if let existing = state.surface, existing.superview === control {
