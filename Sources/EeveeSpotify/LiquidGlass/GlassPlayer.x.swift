@@ -260,3 +260,173 @@ class GlassLyricsPageHook: ClassHook<UIView> {
         GlassLyricsPage.meter.measure { GlassLyricsPage.style(target) }
     }
 }
+
+
+// MARK: Player header controls
+
+struct PlayerChromeGlassGroup: HookGroup {}
+
+private final class PlayerChromeSurface: UIVisualEffectView {
+    private let highlight = CAGradientLayer()
+
+    init() {
+        let effect: UIVisualEffect
+        if #available(iOS 26.0, *) {
+            effect = UIGlassEffect(style: .regular)
+        } else {
+            effect = UIBlurEffect(style: .systemThinMaterialDark)
+        }
+        super.init(effect: effect)
+        isUserInteractionEnabled = false
+        backgroundColor = .clear
+        clipsToBounds = true
+        layer.cornerCurve = .continuous
+        layer.borderWidth = 0.8
+        layer.borderColor = UIColor.white.withAlphaComponent(0.25).cgColor
+
+        highlight.colors = [
+            UIColor.white.withAlphaComponent(0.24).cgColor,
+            UIColor.white.withAlphaComponent(0.07).cgColor,
+            UIColor.clear.cgColor
+        ]
+        highlight.locations = [0, 0.52, 1]
+        highlight.startPoint = CGPoint(x: 0.5, y: 0)
+        highlight.endPoint = CGPoint(x: 0.5, y: 1)
+        contentView.layer.insertSublayer(highlight, at: 0)
+        layer.shadowColor = UIColor.black.cgColor
+        layer.shadowOpacity = 0.22
+        layer.shadowRadius = 8
+        layer.shadowOffset = CGSize(width: 0, height: 3)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        highlight.frame = contentView.bounds
+        highlight.cornerRadius = layer.cornerRadius
+    }
+}
+
+private final class PlayerChromePressAnimator: NSObject {
+    private var transformKey: UInt8 = 0
+
+    @objc func press(_ sender: UIControl) {
+        let saved = objc_getAssociatedObject(sender, &transformKey) as? NSValue
+        let original = saved?.cgAffineTransformValue ?? sender.transform
+        objc_setAssociatedObject(sender, &transformKey,
+                                 NSValue(cgAffineTransform: original),
+                                 .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        UIView.animate(withDuration: 0.14, delay: 0,
+                       options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseOut]) {
+            sender.transform = original.scaledBy(x: 0.88, y: 0.88)
+        }
+    }
+
+    @objc func release(_ sender: UIControl) {
+        guard let saved = objc_getAssociatedObject(sender, &transformKey) as? NSValue else { return }
+        let original = saved.cgAffineTransformValue
+        UIView.animate(withDuration: 0.48, delay: 0,
+                       usingSpringWithDamping: 0.48, initialSpringVelocity: 0.72,
+                       options: [.beginFromCurrentState, .allowUserInteraction]) {
+            sender.transform = original
+        } completion: { _ in
+            objc_setAssociatedObject(sender, &self.transformKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        }
+    }
+}
+
+private final class PlayerChromeControlState {
+    weak var surface: PlayerChromeSurface?
+    var bounceInstalled = false
+}
+
+enum PlayerChromeGlass {
+    private static var stateKey: UInt8 = 0
+    private static let animator = PlayerChromePressAnimator()
+
+    static func style(_ host: UIView) {
+        guard host.window != nil, host.bounds.width > 120, host.bounds.height > 300 else { return }
+        let buttons = controls(in: host)
+        guard !buttons.isEmpty else { return }
+
+        let width = host.bounds.width
+        let safeTop = host.safeAreaInsets.top
+        let minY = max(0, safeTop - 18)
+        let maxY = min(host.bounds.height * 0.25, max(128, safeTop + 112))
+        let header = buttons.filter { control in
+            let frame = control.convert(control.bounds, to: host)
+            return frame.width >= 26 && frame.height >= 26 &&
+                   frame.width <= 82 && frame.height <= 82 &&
+                   frame.midY >= minY && frame.midY <= maxY
+        }
+        guard !header.isEmpty else { return }
+
+        let left = header.filter { $0.convert($0.bounds, to: host).midX < width * 0.24 }
+            .min { $0.convert($0.bounds, to: host).midX < $1.convert($1.bounds, to: host).midX }
+        let right = header.filter { $0.convert($0.bounds, to: host).midX > width * 0.76 }
+            .max { $0.convert($0.bounds, to: host).midX < $1.convert($1.bounds, to: host).midX }
+
+        if let left { apply(to: left, bounce: true) }
+        if let right { apply(to: right, bounce: false) }
+    }
+
+    private static func controls(in host: UIView) -> [UIControl] {
+        var queue = host.subviews
+        var result = [UIControl]()
+        while !queue.isEmpty {
+            let view = queue.removeFirst()
+            if view.isHidden || view.alpha < 0.05 { continue }
+            if let control = view as? UIControl, control.isUserInteractionEnabled {
+                result.append(control)
+            }
+            queue.append(contentsOf: view.subviews)
+        }
+        return result
+    }
+
+    private static func apply(to control: UIControl, bounce: Bool) {
+        guard let parent = control.superview else { return }
+        let state: PlayerChromeControlState
+        if let existing = objc_getAssociatedObject(control, &stateKey) as? PlayerChromeControlState {
+            state = existing
+        } else {
+            state = PlayerChromeControlState()
+            objc_setAssociatedObject(control, &stateKey, state, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        }
+
+        let surface: PlayerChromeSurface
+        if let existing = state.surface, existing.superview === parent {
+            surface = existing
+        } else {
+            surface = PlayerChromeSurface()
+            state.surface = surface
+            let index = parent.subviews.firstIndex(of: control) ?? parent.subviews.count
+            parent.insertSubview(surface, at: index)
+        }
+
+        let buttonFrame = control.convert(control.bounds, to: parent)
+        let glassFrame = buttonFrame.insetBy(dx: -4, dy: -4)
+        surface.frame = glassFrame
+        surface.layer.cornerRadius = min(glassFrame.width, glassFrame.height) / 2
+        surface.layer.shadowPath = UIBezierPath(ovalIn: surface.bounds).cgPath
+
+        if bounce && !state.bounceInstalled {
+            state.bounceInstalled = true
+            control.addTarget(animator, action: #selector(PlayerChromePressAnimator.press(_:)), for: .touchDown)
+            control.addTarget(animator, action: #selector(PlayerChromePressAnimator.release(_:)),
+                             for: [.touchUpInside, .touchUpOutside, .touchCancel])
+        }
+    }
+}
+
+class PlayerChromeHostHook: ClassHook<UIViewController> {
+    typealias Group = PlayerChromeGlassGroup
+    static let targetName = "NowPlaying_ScrollImpl.NPVScrollViewController"
+
+    func viewDidLayoutSubviews() {
+        orig.viewDidLayoutSubviews()
+        guard let host = target.viewIfLoaded else { return }
+        PlayerChromeGlass.style(host)
+    }
+}
