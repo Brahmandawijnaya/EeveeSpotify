@@ -91,6 +91,8 @@ final class GlassSystemTabBar: UITabBar, UITabBarDelegate, UIGestureRecognizerDe
     func tabBar(_ tabBar: UITabBar, didSelect item: UITabBarItem) {
         guard let index = items?.firstIndex(of: item), index < sources.count else { return }
         setNeedsLayout()
+        // Remove LiquidAss's secondary selection lens immediately after selection.
+        GlassTabBar.layoutSelection(self)
         switch sources[index] {
         case .stock(let source):
             CustomTabs.deselect()
