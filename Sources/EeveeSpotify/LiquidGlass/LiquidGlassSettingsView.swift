@@ -60,7 +60,7 @@ struct LiquidGlassSettingsView: View {
                 } else if LiquidGlass.liquidAssAvailable {
                     Section(header: Text("glass_surfaces".localized), footer: Text(footerText)) {
                         SettingsToggle(title: "glass_tab_bar".localized, icon: "dock.rectangle", color: .blue, isOn: $glass.tabBar)
-                        Text("Player header buttons use Liquid (Gl)ass LGButtonView automatically.")
+                        Text("Player header buttons use Liquid (Gl)ass live backdrop surfaces with EeveeSpotify's Bounce Effect.")
                             .font(.footnote)
                             .foregroundColor(.secondary)
                     }
