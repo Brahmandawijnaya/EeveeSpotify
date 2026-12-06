@@ -313,7 +313,8 @@ private final class PlayerChromePressAnimator: NSObject {
     private var transformKey: UInt8 = 0
 
     @objc func press(_ sender: UIControl) {
-        if let glassButton = PlayerChromeGlass.liquidAssButton(for: sender),
+        if LiquidGlass.usesLiquidAssRenderer,
+           let glassButton = PlayerChromeGlass.liquidAssButton(for: sender),
            PlayerChromeGlass.sendTouchDown(
                 to: glassButton,
                 point: CGPoint(x: sender.bounds.midX, y: sender.bounds.midY)
@@ -331,7 +332,8 @@ private final class PlayerChromePressAnimator: NSObject {
     }
 
     @objc func release(_ sender: UIControl) {
-        if let glassButton = PlayerChromeGlass.liquidAssButton(for: sender),
+        if LiquidGlass.usesLiquidAssRenderer,
+           let glassButton = PlayerChromeGlass.liquidAssButton(for: sender),
            PlayerChromeGlass.sendTouchEnd(to: glassButton) { return }
         guard let saved = objc_getAssociatedObject(sender, &transformKey) as? NSValue else { return }
         let original = saved.cgAffineTransformValue
@@ -424,7 +426,8 @@ enum PlayerChromeGlass {
     }
 
     private static func makeLiquidAssBackground(for control: UIControl) -> (button: NSObject, background: UIView)? {
-        guard let buttonClass = NSClassFromString(liquidButtonClassName),
+        guard LiquidGlass.usesLiquidAssRenderer,
+              let buttonClass = NSClassFromString(liquidButtonClassName),
               class_getInstanceMethod(buttonClass, liquidButtonInitializer) != nil,
               class_getInstanceMethod(buttonClass, liquidButtonBackground) != nil,
               let allocated = class_createInstance(buttonClass, 0) else { return nil }
@@ -471,7 +474,7 @@ enum PlayerChromeGlass {
         } else if let created = makeLiquidAssBackground(for: control) {
             state.liquidButton = created.button
             control.insertSubview(created.background, at: 0)
-        } else {
+        } else if #available(iOS 26.0, *) {
             let surface: PlayerChromeSurface
             if let existing = state.surface, existing.superview === control {
                 surface = existing
@@ -486,6 +489,9 @@ enum PlayerChromeGlass {
             surface.layer.cornerRadius = min(control.bounds.width, control.bounds.height) / 2
             surface.layer.shadowPath = UIBezierPath(ovalIn: surface.bounds).cgPath
             control.sendSubviewToBack(surface)
+        } else {
+            // Pre-iOS-26 rendering is delegated to Liquid (Gl)ass; don't fake it with a blur.
+            return
         }
 
         if bounce && !state.bounceInstalled {
